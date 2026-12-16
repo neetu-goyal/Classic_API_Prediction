@@ -12,7 +12,6 @@ from google import genai
 
 # =========================================================
 # 1. STREAMLIT CONFIGURATION
-# Must be the first Streamlit command
 # =========================================================
 
 st.set_page_config(
@@ -20,12 +19,6 @@ st.set_page_config(
     page_icon="🚦",
     layout="centered",
 )
-
-
-# =========================================================
-# 2. PROJECT CONFIGURATION
-# =========================================================
-
 
 # =========================================================
 # 2. PROJECT CONFIGURATION
@@ -47,10 +40,7 @@ GEMINI_MODEL = os.getenv(
 
 
 # =========================================================
-# 3. GOOGLE GEMINI CLIENT
-# =========================================================
-# =========================================================
-# GEMINI CLIENT INITIALIZATION
+# 3. GEMINI CLIENT INITIALIZATION
 # =========================================================
 
 client = None
@@ -286,9 +276,8 @@ def handle_ride_request(question):
         "suv": "suv",
     }
 
-    # -----------------------------------------------------
+    
     # CANCEL RIDE CONVERSATION
-    # -----------------------------------------------------
 
     cancel_words = [
         "cancel",
@@ -303,9 +292,8 @@ def handle_ride_request(question):
             st.session_state.ride_request = None
             return "Your ride request conversation has been cancelled. 👍"
 
-    # -----------------------------------------------------
+    
     # SELECT VEHICLE
-    # -----------------------------------------------------
 
     if ride and ride.get("step") == "vehicle":
 
@@ -350,9 +338,8 @@ def handle_ride_request(question):
             "Example: Paota, Jodhpur"
         )
 
-    # -----------------------------------------------------
+    
     # ENTER PICKUP LOCATION
-    # -----------------------------------------------------
 
     if ride and ride.get("step") == "pickup":
 
@@ -377,10 +364,9 @@ def handle_ride_request(question):
             "Now enter your destination."
         )
 
-    # -----------------------------------------------------
-    # ENTER DESTINATION
-    # -----------------------------------------------------
 
+    # ENTER DESTINATION
+    
     if ride and ride.get("step") == "destination":
 
         destination = identify_rajasthan_location(question)
@@ -412,9 +398,8 @@ def handle_ride_request(question):
 
         return answer
 
-    # -----------------------------------------------------
+    
     # START A NEW RIDE REQUEST
-    # -----------------------------------------------------
 
     booking_words = [
         "book a ride",
