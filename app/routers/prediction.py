@@ -1,9 +1,13 @@
-from fastapi import APIRouter
+
+from fastapi import APIRouter, HTTPException
+
 from app.schemas.traffic_schema import (
     TrafficPredictionRequest,
     TrafficPredictionResponse
 )
+
 from app.services.prediction_service import predict_traffic
+
 
 router = APIRouter(
     prefix="/traffic",
@@ -11,16 +15,35 @@ router = APIRouter(
 )
 
 
-@router.post("/predict", response_model=TrafficPredictionResponse)
+@router.post(
+    "/predict",
+    response_model=TrafficPredictionResponse
+)
 def predict(request: TrafficPredictionRequest):
 
-    input_data = request.model_dump()
+    try:
 
-    prediction = predict_traffic(input_data)
+        prediction = predict_traffic(
+            junction=request.junction,
+            target_datetime=request.target_datetime
+        )
 
-    return TrafficPredictionResponse(
-        junction=request.Junction,
-        predicted_vehicles=prediction,
-        message="Traffic prediction generated successfully"
-    )
+        return TrafficPredictionResponse(
+            junction=prediction["junction"],
+            predicted_vehicles=prediction["predicted_vehicles"],
+            message="Traffic prediction generated successfully"
+        )
 
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error while generating traffic prediction."
+        )

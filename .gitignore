@@ -1,13 +1,6 @@
-cat > .gitignore <<'EOF'
-__pycache__/
-*.py[cod]
-.venv/
-venv/
 .env
 .env.*
-!.env.example
-.ipynb_checkpoints/
-.DS_Store
-.vscode/
-*.log
-EOF
+__pycache__/
+*.pyc
+.venv/
+venv/
