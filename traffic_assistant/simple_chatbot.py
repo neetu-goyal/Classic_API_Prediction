@@ -4,30 +4,26 @@ import re
 import sys
 from pathlib import Path
 
+import time
+
 import streamlit as st
 from dotenv import load_dotenv
 
 from google import genai
+from google.genai import types
 
-
-# =========================================================
-# 1. STREAMLIT CONFIGURATION
-# =========================================================
-
-st.set_page_config(
-    page_title="TrafficSense AI Assistant",
-    page_icon="🚦",
-    layout="centered",
-)
-
-# =========================================================
-# 2. PROJECT CONFIGURATION
-# =========================================================
+# =====================================================
+# 1. PROJECT ROOT CONFIGURATION
+# =====================================================
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+# =====================================================
+# 2. ENVIRONMENT CONFIGURATION
+# =====================================================
 
 ENV_FILE = PROJECT_ROOT / ".env"
 
@@ -35,33 +31,71 @@ load_dotenv(ENV_FILE, override=True)
 
 GEMINI_MODEL = os.getenv(
     "GEMINI_MODEL",
-    "gemini-2.5-flash"
+    "gemini-3.5-flash"
 ).strip()
 
+# =====================================================
+# 3. TRAFFIC TOOLS IMPORT
+# =====================================================
 
-# =========================================================
-# 3. GEMINI CLIENT INITIALIZATION
-# =========================================================
+from traffic_assistant.traffic_tools import TRAFFIC_TOOLS
+
+# Existing TrafficSense backend services (shared with the main dashboard)
+from app.services.booking_service import (
+    calculate_fare as backend_calculate_fare,
+    create_booking,
+    estimate_driver_arrival,
+)
+
+from app.services.booking_storage import (
+    save_booking,
+    get_booking_history,
+    cancel_booking,
+)
+
+
+from app.routers.route_service import get_route_details
+
+# =====================================================
+# 4. STREAMLIT PAGE CONFIGURATION
+# =====================================================
+
+st.set_page_config(
+    page_title="TrafficSense AI Assistant",
+    page_icon="🚦",
+    layout="centered",
+)
+
+# =====================================================
+# GEMINI CLIENT INITIALIZATION
+# =====================================================
 
 client = None
 GEMINI_CLIENT_READY = False
 
 try:
-    from google import genai
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
 
     if api_key:
+
         client = genai.Client(api_key=api_key)
+
         GEMINI_CLIENT_READY = True
+
         print("Gemini client initialized successfully.")
+
     else:
+
         print("GEMINI_API_KEY not found in .env file.")
 
 except Exception as error:
-    print("Gemini client initialization failed:", repr(error))
+
+    print("Gemini initialization failed:", repr(error))
+
     client = None
     GEMINI_CLIENT_READY = False
+
 
 
 # =========================================================
@@ -259,7 +293,94 @@ def handle_conversation(question):
 
 
 # =========================================================
-# 9. RIDE ASSISTANCE
+# 9. BOOKING HISTORY
+# =========================================================
+
+def handle_booking_history(question):
+    """Display bookings saved by the shared TrafficSense JSON storage."""
+    q = question.lower().strip()
+    history_phrases = [
+        "show booking history",
+        "booking history",
+        "show my bookings",
+        "my bookings",
+        "past bookings",
+        "previous rides",
+        "ride history",
+    ]
+
+    if not any(phrase in q for phrase in history_phrases):
+        return None
+
+    try:
+        bookings = get_booking_history()
+    except Exception as error:
+        print("BOOKING HISTORY ERROR:", repr(error))
+        return "I couldn't load booking history from the shared booking storage. Please check the terminal."
+
+    if not bookings:
+        return (
+            "## 📋 Booking History\n\n"
+            "There are currently no saved bookings.\n\n"
+            "You can create a demo booking by saying **I want to book a ride**."
+        )
+
+    lines = ["## 📋 Your Booking History", ""]
+    for index, booking in enumerate(reversed(bookings), start=1):
+        fare_value = booking.get("fare", "Not available")
+        if isinstance(fare_value, dict):
+            fare_value = fare_value.get("total_fare", "Not available")
+        fare_text = (
+            f"₹{float(fare_value):.2f}"
+            if isinstance(fare_value, (int, float))
+            else str(fare_value)
+        )
+        lines.extend([
+            f"### {index}. Booking {booking.get('booking_id', 'N/A')}",
+            f"- **Status:** {booking.get('booking_status', 'Unknown')}",
+            f"- **Vehicle:** {booking.get('vehicle', 'N/A')}",
+            f"- **Pickup:** {booking.get('pickup', 'N/A')}",
+            f"- **Destination:** {booking.get('drop', 'N/A')}",
+            f"- **Fare:** {fare_text}",
+            f"- **Payment:** {booking.get('payment_method', 'N/A')} ({booking.get('payment_status', 'N/A')})",
+            f"- **Created:** {booking.get('created_at', 'N/A')}",
+            "",
+        ])
+
+    return "\n".join(lines)
+
+
+# =========================================================
+# 10. CANCEL SAVED BOOKING
+# =========================================================
+
+def handle_saved_booking_cancellation(question):
+    q = question.lower().strip()
+    if not any(term in q for term in ["cancel booking", "cancel my booking", "cancel ride"]):
+        return None
+
+    match = re.search(
+        r"(?:booking|ride)\s*(?:id)?\s*[:#-]?\s*([A-Z0-9]{6,12})\b",
+        question,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return "Please provide the Booking ID to cancel. Example: **Cancel booking A1B2C3D4**."
+
+    booking_id = match.group(1).upper()
+    try:
+        cancelled = cancel_booking(booking_id)
+    except Exception as error:
+        print("BOOKING CANCELLATION ERROR:", repr(error))
+        return "I couldn't update the booking. Please check the terminal."
+
+    if cancelled:
+        return f"✅ Demo booking **{booking_id}** has been cancelled in the shared booking history."
+    return f"I couldn't cancel booking **{booking_id}**. Check that the ID exists and its status is Confirmed."
+
+
+# =========================================================
+# 11. RIDE ASSISTANCE
 # =========================================================
 
 def handle_ride_request(question):
@@ -383,19 +504,72 @@ def handle_ride_request(question):
         vehicle = ride.get("vehicle", "Not selected")
         pickup = ride.get("pickup", "Not provided")
 
+        # Calculate a route using the project's existing OSM + OSRM service.
+        route = get_route_details(pickup, destination)
+
+        if not route or not route.get("success"):
+            message = (route or {}).get("message", "Route calculation failed.")
+            return (
+                "I couldn't calculate a route, so no booking was saved.\n\n"
+                f"**Reason:** {message}\n\n"
+                "Please check the pickup and destination and try again."
+            )
+
+        vehicle_name = vehicle.title()
+        distance_km = float(route.get("distance_km", 0))
+        duration_min = float(route.get("duration_min", 0))
+
+        try:
+            fare_details = backend_calculate_fare(
+                vehicle_name,
+                distance_km,
+                duration_min,
+            )
+            driver_eta = estimate_driver_arrival(vehicle_name)
+
+            # Fare is stored as a numeric total so existing dashboard revenue
+            # analytics can continue summing the `fare` field.
+            booking = create_booking(
+                pickup=pickup,
+                drop=destination,
+                vehicle=vehicle_name,
+                fare=fare_details["total_fare"],
+                payment_method="Cash",
+            )
+            booking["route_distance_km"] = distance_km
+            booking["route_duration_min"] = duration_min
+            booking["fare_breakdown"] = fare_details
+            booking["estimated_driver_arrival_min"] = driver_eta
+            booking["route_provider"] = route.get("route_provider", "OpenStreetMap + OSRM")
+            save_booking(booking)
+
+        except Exception as error:
+            print("RIDE BOOKING ERROR:", repr(error))
+            return (
+                "The route was calculated, but I couldn't save the booking.\n\n"
+                "Please check the terminal and booking storage permissions."
+            )
+
         answer = (
-            "## 🛺 Your Ride Summary\n\n"
-            f"**Vehicle:** {vehicle.title()}\n\n"
+            "## 🛺 Demo Booking Created Successfully\n\n"
+            f"**Booking ID:** `{booking['booking_id']}`\n\n"
+            f"**Vehicle:** {vehicle_name}\n\n"
             f"**Pickup:** {pickup}\n\n"
             f"**Destination:** {destination}\n\n"
-            "✅ Your ride details have been collected.\n\n"
-            "**Note:** This is a ride-assistance demo. "
-            "Actual booking, live route calculation and driver "
-            "assignment are not connected."
+            f"**Route distance:** {distance_km:.2f} km\n\n"
+            f"**Estimated route duration:** {duration_min:.1f} minutes\n\n"
+            f"**Base fare:** ₹{fare_details['base_fare']:.2f}\n\n"
+            f"**Distance charge:** ₹{fare_details['distance_charge']:.2f}\n\n"
+            f"**Time charge:** ₹{fare_details['time_charge']:.2f}\n\n"
+            f"**Estimated fare:** ₹{fare_details['total_fare']:.2f}\n\n"
+            f"**Demo driver arrival estimate:** {driver_eta} minutes\n\n"
+            "**Status:** Saved to booking history\n\n"
+            "This is a locally saved demo booking. No real driver is assigned, "
+            "payment is not processed, and the route duration is not live-traffic data.\n\n"
+            "Type **Show booking history** to view saved rides."
         )
 
         st.session_state.ride_request = None
-
         return answer
 
     
@@ -738,9 +912,11 @@ def offline_response(question):
         "- Pickup and destination locations\n"
         "- Fare information\n"
         "- Python, Pandas, AI and Machine Learning\n\n"
-        "For general questions, configure a valid OpenAI API key "
-        "in your project's .env file."
+        "For general AI questions, please check your Gemini API "
+        "configuration in the project's .env file."
     )
+
+
 
 # =========================================================
 # 12. GOOGLE GEMINI AI RESPONSE
@@ -748,127 +924,305 @@ def offline_response(question):
 
 def get_ai_response(question):
 
+
+    
+
+    # -----------------------------------------------------
+    # CHECK GEMINI CLIENT
+    # -----------------------------------------------------
+
     if not GEMINI_CLIENT_READY or client is None:
 
-        st.session_state.gemini_status = "Not configured"
+        st.session_state.gemini_status = "Not Connected"
 
         return offline_response(question)
 
+    # -----------------------------------------------------
+    # SYSTEM INSTRUCTIONS
+    # -----------------------------------------------------
+
     system_instruction = """
-You are TrafficSense AI, a helpful mobility and project assistant.
+    You are TrafficSense AI, an intelligent mobility copilot.
 
-Your responsibilities:
+    Your responsibilities:
 
-1. Answer traffic and mobility questions.
-2. Help users understand ride assistance features.
-3. Explain the TrafficSense AI project.
-4. Answer general questions politely.
-5. Help with Python, Pandas, NumPy, Machine Learning,
-   APIs, FastAPI and Streamlit.
-6. Explain technical topics in beginner-friendly language.
+    1. Explain traffic prediction and historical traffic patterns.
+    2. Assist users with ride planning.
+    3. Explain pickup and destination locations.
+    4. Help users understand vehicle fare calculations.
+    5. Explain TrafficSense AI project features.
+    6. Answer Python, Pandas, NumPy, Machine Learning,
+       FastAPI and Streamlit questions.
 
-Important rules:
+    IMPORTANT RULES:
 
-- Never claim that traffic data is live unless a live data source
-  is actually connected.
-- Never claim that a ride has actually been booked.
-- Never invent route distance, ETA, driver location or fare.
-- The ride assistant is a demo unless a booking backend is connected.
-- Clearly explain when a feature is not connected.
-- Use simple English or Hinglish depending on the user's language.
-- Keep answers useful, accurate and reasonably concise.
-"""
+    - Never claim historical traffic data is live traffic.
+    - Never invent vehicle counts or prediction results.
+    - Never invent route distances or arrival times.
+    - Never claim that a ride has been booked unless the
+      actual booking backend confirms it.
+    - Never invent booking details.
+    - Explain unavailable features honestly.
+    - Use simple English or Hinglish according to the user.
+    - Give professional, helpful and concise responses.
+    """
 
-    saved_location = st.session_state.driver_location.strip()
-
-    system_instruction += (
-        "\n\nUSER CONTEXT:\n"
-        f"Saved pickup location: {saved_location or 'Not provided'}\n"
-        "Use this saved location when relevant. "
-        "Do not ask for it again if it is already available."
+    saved_location = (
+        st.session_state.driver_location.strip()
     )
 
-    # Prepare recent conversation history
+    system_instruction += f"""
+
+    USER CONTEXT:
+
+    Saved pickup location:
+    {saved_location or "Not provided"}
+
+    Use this information when relevant.
+    Do not ask for information that is already available.
+    """
+
+    # -----------------------------------------------------
+    # CONVERSATION HISTORY
+    # -----------------------------------------------------
+
     conversation = []
 
-    for message in st.session_state.messages[-12:]:
+    for message in st.session_state.get("messages", [])[-12:]:
 
-        role = message["role"].upper()
-        content = message["content"]
+        role = message.get("role")
 
-        conversation.append(
-            f"{role}: {content}"
+        content = message.get("content", "")
+
+        if role not in ["user", "assistant"]:
+            continue
+
+        if not content or not content.strip():
+            continue
+
+        gemini_role = (
+            "model" if role == "assistant" else "user"
         )
 
-    conversation_text = "\n\n".join(conversation)
+        conversation.append({
+            "role": gemini_role,
+            "parts": [
+                {"text": content}
+            ]
+        })
 
-    try:
-        interaction = client.interactions.create(
-            model=GEMINI_MODEL,
-            input=conversation_text,
-            store=False,
-        )
+    # -----------------------------------------------------
+    # ADD CURRENT QUESTION IF NOT ALREADY PRESENT
+    # -----------------------------------------------------
 
-        answer = interaction.output_text or ""
+    if not conversation or conversation[-1]["role"] != "user":
+
+        conversation.append({
+            "role": "user",
+            "parts": [
+                {"text": question}
+            ]
+        })
 
 
-        if answer and answer.strip():
+    
+    # GEMINI API REQUEST WITH RETRY
+
+    response = None
+
+    for attempt in range(2):
+
+        try:
+
+            response = client.models.generate_content(
+
+                model=GEMINI_MODEL,
+
+                contents=conversation,
+
+                config=types.GenerateContentConfig(
+
+                    system_instruction=system_instruction,
+
+                    temperature=0.7,
+
+                    max_output_tokens=1200,
+                )
+            )
+
+            break
+
+        except Exception as error:
+
+            error_name = type(error).__name__
+
+            error_message = str(error).lower()
+
+            print("GEMINI ERROR TYPE:", error_name)
+            print("GEMINI ERROR DETAILS:", repr(error))
+
+            # 503 SERVER ERROR
+            if "503" in error_message or "unavailable" in error_message:
+
+                if attempt < 1:
+
+                    print("Gemini temporary 503 error. Retrying once...")
+
+                    time.sleep(1)
+
+                    continue
+
+                st.session_state.gemini_status = "Error"
+
+                return (
+                    "Gemini server is currently busy. "
+                    "Please try again after a few moments."
+                )
+
+            # API KEY ERROR
+            elif (
+                "unauthorized" in error_message
+                or "api key" in error_message
+                or "permission denied" in error_message
+            ):
+
+                st.session_state.gemini_status = "Authentication failed"
+
+                return "Gemini authentication failed. Please check your API key."
+
+            # QUOTA ERROR
+            elif "quota" in error_message or "429" in error_message:
+
+                st.session_state.gemini_status = "Quota or rate limit issue"
+
+                return "Gemini API quota or rate limit reached. Please try again later."
+
+            # OTHER ERRORS
+            else:
+
+                st.session_state.gemini_status = "Error"
+
+                return "Gemini API request failed. Please check the terminal."
+
+    # PROCESS SUCCESSFUL RESPONSE
+
+    if response is not None:
+
+        try:
+            answer = response.text or ""
+        except Exception as error:
+            print("GEMINI RESPONSE PARSE ERROR:", repr(error))
+            answer = ""
+
+        if answer.strip():
 
             st.session_state.gemini_status = "Connected"
 
-            return answer
+            return answer.strip()
 
-        return "I couldn't generate a response. Please try again."
+    st.session_state.gemini_status = "Error"
 
-    except Exception as error:
-        print("GEMINI ERROR TYPE:", type(error).__name__)
-        print("GEMINI ERROR DETAILS:", repr(error))
+    return "I couldn't generate a response. Please try asking in a different way."
 
-        st.session_state.gemini_status = "Error"
-        return "Gemini API connection failed. Please check the terminal for details."
-    
-          
-
+        
 
 # =========================================================
 # 13. MAIN RESPONSE ENGINE
 # =========================================================
 
+
 def get_response(question):
 
-    # 1. Normal conversation
-    response = handle_conversation(question)
+    start = time.perf_counter()
 
-    if response:
-        return response
+    try:
+        if not isinstance(question, str) or not question.strip():
+            return "Please enter a question so I can help you."
 
-    # 2. Ride assistance
-    response = handle_ride_request(question)
+        question = question.strip()
+        normalized_question = re.sub(r"[^a-z0-9 ]", "", question.lower())
+        normalized_question = " ".join(normalized_question.split())
 
-    if response:
-        return response
+        capability_questions = {
+            "what can you do",
+            "what are your capabilities",
+            "what do you do",
+            "how can you help me",
+            "tell me your capabilities",
+        }
 
-    # 3. Traffic questions
-    response = handle_traffic_prediction(question)
+        if normalized_question in capability_questions:
+            return (
+                "## 🚦 TrafficSense AI Assistant\n\n"
+                "I can help you with these features:\n\n"
+                "1. **Traffic information:** Explain historical traffic patterns.\n"
+                "2. **Traffic prediction:** Explain the prediction workflow. "
+                "Actual model output is available only when the prediction service is connected.\n"
+                "3. **Ride assistance:** Collect vehicle, pickup and destination details. "
+                "This chat flow does not itself confirm a booking.\n"
+                "4. **Fare estimation:** Explain configured Bike, Auto, Mini Car, Sedan and SUV demo rates.\n"
+                "5. **Booking information:** Explain booking analytics when the booking tool/backend is connected.\n"
+                "6. **AI knowledge:** Answer Python, Pandas, Machine Learning, Data Science, FastAPI and Streamlit questions.\n\n"
+                "**Try:** `I want to book a ride`, `Show bike fare for 10 km`, "
+                "or `Explain Machine Learning`."
+            )
 
-    if response:
-        return response
+        # 1. Normal conversation
+        t = time.perf_counter()
+        response = handle_conversation(question)
+        print(f"Conversation Handler: {time.perf_counter() - t:.3f}s")
+        if response:
+            return response
 
-    # 4. General offline knowledge
-    offline_answer = offline_response(question)
+        # 2. Saved booking history
+        t = time.perf_counter()
+        response = handle_booking_history(question)
+        print(f"Booking History Handler: {time.perf_counter() - t:.3f}s")
+        if response:
+            return response
 
-    # If offline engine has a specific answer, use it.
-    generic_message = "I am TrafficSense AI Assistant."
+        # 3. Cancel an existing saved booking by Booking ID
+        t = time.perf_counter()
+        response = handle_saved_booking_cancellation(question)
+        print(f"Booking Cancellation Handler: {time.perf_counter() - t:.3f}s")
+        if response:
+            return response
 
-    if not offline_answer.startswith(generic_message):
-        return offline_answer
+        # 4. Ride assistance
+        t = time.perf_counter()
+        response = handle_ride_request(question)
+        print(f"Ride Handler: {time.perf_counter() - t:.3f}s")
+        if response:
+            return response
 
-    # 5. Natural AI response
-    return get_ai_response(question)
+        # 3. Traffic information
+        t = time.perf_counter()
+        response = handle_traffic_prediction(question)
+        print(f"Traffic Handler: {time.perf_counter() - t:.3f}s")
+        if response:
+            return response
+
+        # 4. Offline knowledge
+        t = time.perf_counter()
+        offline_answer = offline_response(question)
+        print(f"Offline Handler: {time.perf_counter() - t:.3f}s")
+
+        generic_message = "I am TrafficSense AI Assistant."
+        if not offline_answer.startswith(generic_message):
+            return offline_answer
+
+        # 5. Gemini fallback for questions not handled locally
+        t = time.perf_counter()
+        answer = get_ai_response(question)
+        print(f"Gemini API: {time.perf_counter() - t:.3f}s")
+        return answer
+
+    finally:
+        print(f"Total Response Time: {time.perf_counter() - start:.3f}s")
 
 
 # =========================================================
-# 14. USER INTERFACE
+# 14. MAIN DASHBOARD UI
 # =========================================================
 
 st.title("🚦 TrafficSense AI Assistant")
@@ -880,7 +1234,7 @@ st.caption(
 
 
 # =========================================================
-# 15. SIDEBAR
+# 15. SIDEBAR SETTINGS
 # =========================================================
 
 with st.sidebar:
@@ -903,6 +1257,7 @@ with st.sidebar:
         if location:
 
             st.session_state.driver_location = location
+
             st.success(f"Saved: {location}")
 
         else:
@@ -919,26 +1274,31 @@ with st.sidebar:
     if not GEMINI_CLIENT_READY:
 
         st.warning("Gemini key not configured")
+
         st.caption("Offline assistance is available.")
 
     elif st.session_state.gemini_status == "Connected":
 
         st.success("Gemini API request successful")
+
         st.caption(f"Model: {GEMINI_MODEL}")
 
     elif st.session_state.gemini_status == "Authentication failed":
 
         st.error("Gemini authentication failed")
-    
+
     elif st.session_state.gemini_status == "Quota or rate limit issue":
-        st.warning("Gemini API quota or rate limit issue")    
+
+        st.warning("Gemini API quota or rate limit issue")
 
     else:
 
         st.info("Gemini client initialized")
+
         st.caption(
             "Authentication will be checked when an AI response is requested."
         )
+
         st.caption(f"Model: {GEMINI_MODEL}")
 
     st.divider()
@@ -951,9 +1311,13 @@ with st.sidebar:
 
     st.divider()
 
-    if st.button("🗑️ Clear Conversation", use_container_width=True):
+    if st.button(
+        "🗑️ Clear Conversation",
+        use_container_width=True
+    ):
 
         st.session_state.messages = []
+
         st.session_state.ride_request = None
 
         st.rerun()
@@ -994,9 +1358,10 @@ if not st.session_state.messages:
 # 17. DISPLAY CHAT HISTORY
 # =========================================================
 
-for message in st.session_state.messages:
+for message in st.session_state.messages[-4:]:
 
     with st.chat_message(message["role"]):
+
         st.markdown(message["content"])
 
 
@@ -1004,7 +1369,9 @@ for message in st.session_state.messages:
 # 18. CHAT INPUT
 # =========================================================
 
-prompt = st.chat_input("Ask TrafficSense AI anything...")
+prompt = st.chat_input(
+    "Ask TrafficSense AI anything..."
+)
 
 if prompt:
 
@@ -1015,9 +1382,10 @@ if prompt:
     })
 
     with st.chat_message("user"):
+
         st.markdown(prompt)
 
-    # Generate assistant response
+    # Generate response
     with st.chat_message("assistant"):
 
         with st.spinner("TrafficSense AI is thinking..."):

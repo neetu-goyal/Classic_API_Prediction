@@ -108,6 +108,34 @@ def get_rolling_mean(junction, target_datetime):
 # --------------------------------------------------
 # TRAFFIC PREDICTION
 # --------------------------------------------------
+# --------------------------------------------------
+# TRAFFIC STATUS CLASSIFICATION
+# --------------------------------------------------
+
+def classify_traffic(predicted_vehicles):
+
+    vehicles = max(0, float(predicted_vehicles))
+
+    if vehicles <= 15:
+        level = "Low"
+        recommendation = "Traffic is relatively light."
+
+    elif vehicles <= 27:
+        level = "Moderate"
+        recommendation = "Monitor traffic conditions."
+
+    else:
+        level = "High"
+        recommendation = (
+            "Increased traffic is predicted. "
+            "Monitor this junction."
+        )
+
+    return {
+        "traffic_level": level,
+        "traffic_recommendation": recommendation
+    }
+
 
 def predict_traffic(junction, target_datetime):
 
@@ -148,16 +176,27 @@ def predict_traffic(junction, target_datetime):
 
     prediction = model.predict(input_df)
 
+    predicted_vehicles = round(
+        float(prediction[0]), 2
+    )
+
+    traffic_status = classify_traffic(
+        predicted_vehicles
+    )
+
     return {
         "junction": junction,
-        "predicted_vehicles": round(
-            float(prediction[0]), 2
-        ),
+        "predicted_vehicles": predicted_vehicles,
         "rolling_mean": round(rolling_mean, 2),
+        "traffic_level": traffic_status["traffic_level"],
+        "traffic_recommendation": traffic_status[
+            "traffic_recommendation"
+        ],
         "data_type": "Historical-data-based estimate",
         "last_training_data": "2017-06-30"
     }
 
+    
 
 # --------------------------------------------------
 # TEST

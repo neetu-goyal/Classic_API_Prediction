@@ -31,6 +31,11 @@ def predict(request: TrafficPredictionRequest):
         return TrafficPredictionResponse(
             junction=prediction["junction"],
             predicted_vehicles=prediction["predicted_vehicles"],
+            rolling_mean=prediction["rolling_mean"],
+            traffic_level=prediction["traffic_level"],
+            traffic_recommendation=prediction[
+                "traffic_recommendation"
+            ],
             message="Traffic prediction generated successfully"
         )
 

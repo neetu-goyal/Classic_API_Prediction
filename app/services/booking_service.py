@@ -3,6 +3,10 @@ from datetime import datetime
 import uuid
 
 
+# =====================================================
+# VEHICLE RATES
+# =====================================================
+
 VEHICLE_RATES = {
     "Bike": {
         "base": 30,
@@ -32,6 +36,10 @@ VEHICLE_RATES = {
 }
 
 
+# =====================================================
+# FARE CALCULATION
+# =====================================================
+
 def calculate_fare(vehicle, distance, duration):
 
     if vehicle not in VEHICLE_RATES:
@@ -53,9 +61,12 @@ def calculate_fare(vehicle, distance, duration):
     }
 
 
+# =====================================================
+# DRIVER ARRIVAL ESTIMATION
+# =====================================================
+
 def estimate_driver_arrival(vehicle):
 
-    # DEMO ONLY: actual driver GPS connected nahi hai.
     demo_arrival = {
         "Bike": 5,
         "Auto": 7,
@@ -64,16 +75,17 @@ def estimate_driver_arrival(vehicle):
         "SUV": 12
     }
 
+    if vehicle not in demo_arrival:
+        raise ValueError("Invalid vehicle selected.")
+
     return demo_arrival[vehicle]
 
 
-def create_booking(
-    pickup,
-    drop,
-    vehicle,
-    fare,
-    payment_method
-):
+# =====================================================
+# CREATE BOOKING
+# =====================================================
+
+def create_booking(pickup, drop, vehicle, fare, payment_method):
 
     if payment_method == "Cash":
         payment_status = "Pay on ride (demo)"
@@ -88,8 +100,7 @@ def create_booking(
         "fare": fare,
         "payment_method": payment_method,
         "payment_status": payment_status,
-        "booking_status": "Demo Booking Created",
-        "created_at": datetime.now().strftime(
-            "%d-%m-%Y %I:%M %p"
-        )
+        "booking_status": "Confirmed",
+        "created_at": datetime.now().astimezone().isoformat(timespec="seconds")
     }
+

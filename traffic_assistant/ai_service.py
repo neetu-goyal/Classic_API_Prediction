@@ -1,12 +1,16 @@
+
 import os
 import logging
 
 from pathlib import Path
-
 from dotenv import load_dotenv
 
+from google import genai
+from google.genai import errors
 
-from openai import OpenAI, OpenAIError
+
+
+# PROJECT CONFIGURATION
 
 
 # Project root directory
@@ -19,65 +23,47 @@ load_dotenv(dotenv_path=ENV_PATH, override=True)
 
 logging.basicConfig(level=logging.ERROR)
 
-API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+# Gemini API Configuration
+API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 
 MODEL = os.getenv(
-    "OPENAI_MODEL",
-    "gpt-4.1-mini"
+    "GEMINI_MODEL",
+    "gemini-2.5-flash"
 )
 
-# Check placeholder key
+# Initialize Gemini Client
 if (
     not API_KEY
     or "your_" in API_KEY.lower()
-    or API_KEY == "sk-your_api_key_here"
+    or API_KEY == "your_gemini_api_key"
 ):
-    client = None
-else:
-    client = OpenAI(api_key=API_KEY)
 
-load_dotenv()
-
-logging.basicConfig(level=logging.ERROR)
-
-API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-
-MODEL = os.getenv(
-    "OPENAI_MODEL",
-    "gpt-4.1-mini"
-)
-
-# Ignore placeholder API keys
-
-if (
-    not API_KEY
-    or API_KEY == "sk-your_api_key_here"
-    or "your_" in API_KEY.lower()
-):
     client = None
 
 else:
-    client = OpenAI(api_key=API_KEY)
+
+    client = genai.Client(api_key=API_KEY)
 
 
-# ==============================================
+
 # AI RESPONSE GENERATOR
-# ==============================================
+
 
 def generate_response(messages, route_context=None):
 
     # Check API configuration
-
     if client is None:
 
         return (
-            "OpenAI API key is missing or invalid. "
-            "Please configure OPENAI_API_KEY in your .env file."
+            "Gemini API key is missing or invalid. "
+            "Please configure GEMINI_API_KEY in your .env file."
         )
 
     try:
 
-        # System instructions
+        # ======================================
+        # SYSTEM INSTRUCTIONS
+        # ======================================
 
         system_prompt = """
         You are TrafficSense AI, an intelligent traffic
@@ -101,23 +87,23 @@ def generate_response(messages, route_context=None):
         - Respond in the language used by the user.
         """
 
-        conversation = [
-            {
-                "role": "system",
-                "content": system_prompt
-            }
-        ]
+        conversation = system_prompt
 
-        # Add current route information
+        # ======================================
+        # ADD CURRENT ROUTE INFORMATION
+        # ======================================
 
         if route_context:
 
             route_information = f"""
+
             Current route information:
 
-            Pickup: {route_context.get('pickup', 'Unknown')}
+            Pickup:
+            {route_context.get('pickup', 'Unknown')}
 
-            Drop: {route_context.get('drop', 'Unknown')}
+            Drop:
+            {route_context.get('drop', 'Unknown')}
 
             Distance:
             {route_context.get('distance_km', 'Unknown')} km
@@ -136,12 +122,26 @@ def generate_response(messages, route_context=None):
             It does not provide verified live traffic data.
             """
 
-            conversation.append({
-                "role": "system",
-                "content": route_information
-            })
+            conversation += route_information
 
-        # Add chat history
+        # ======================================
+        # CHECK USER MESSAGE
+        # ======================================
+
+        if not any(
+            message.get("role") == "user"
+            and isinstance(message.get("content"), str)
+            and message.get("content").strip()
+            for message in messages
+        ):
+
+            return "Please enter a question."
+
+        # ======================================
+        # PREPARE GEMINI CONVERSATION HISTORY
+        # ======================================
+
+        gemini_history = []
 
         for message in messages:
 
@@ -150,27 +150,43 @@ def generate_response(messages, route_context=None):
 
             if role in ("user", "assistant") and isinstance(content, str):
 
-                conversation.append({
-                    "role": role,
-                    "content": content
+                gemini_history.append({
+
+                    "role": "user" if role == "user" else "model",
+
+                    "parts": [
+                        {"text": content}
+                    ]
+
                 })
 
-        # Check conversation
+        # ======================================
+        # GEMINI API REQUEST
+        # ======================================
 
-        if len(conversation) <= 1:
+        response = client.models.generate_content(
 
-            return "Please enter a question."
-
-        # OpenAI API request
-
-        response = client.chat.completions.create(
             model=MODEL,
-            messages=conversation,
-            temperature=0.7,
-            max_tokens=700
+
+            contents=gemini_history,
+
+            config={
+
+                "system_instruction": conversation,
+
+                "temperature": 0.7,
+
+                "max_output_tokens": 700
+
+            }
+
         )
 
-        answer = response.choices[0].message.content
+        # ======================================
+        # EXTRACT AI RESPONSE
+        # ======================================
+
+        answer = response.text
 
         if not answer:
 
@@ -178,18 +194,24 @@ def generate_response(messages, route_context=None):
 
         return answer.strip()
 
-    except OpenAIError as error:
+    
+    # GEMINI API ERROR HANDLING
+    
+
+    except errors.APIError as error:
 
         logging.error(
-            "OpenAI API request failed: %s",
+            "Gemini API request failed: %s",
             error
         )
 
         return (
-            "AI service error. Please check your API key, "
-            "API access and account billing."
+            "Gemini AI service error. Please check your API key, "
+            "API access and model availability."
         )
 
+    # GENERAL ERROR HANDLING
+   
     except Exception:
 
         logging.exception(

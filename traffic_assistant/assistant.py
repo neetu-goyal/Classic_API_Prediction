@@ -31,8 +31,9 @@ def render_traffic_assistant():
     with col2:
 
         if st.button("🗑️ New Chat", use_container_width=True):
-
+            
             st.session_state.chat_history = []
+            st.session_state.route_context = None
             st.rerun()
 
     st.markdown("---")
