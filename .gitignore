@@ -1,6 +1,15 @@
+# Environment variables / API Keys
 .env
 .env.*
+
+
+# Python
+.venv/
 __pycache__/
 *.pyc
-.venv/
-venv/
+
+# Booking data
+app/services/storage/bookings.json
+
+# Mac
+.DS_Store
