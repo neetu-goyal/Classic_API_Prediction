@@ -1,0 +1,36 @@
+
+# TrafficSense AI - Project Dependencies
+
+# Frontend
+streamlit
+
+# Backend API
+fastapi
+uvicorn[standard]
+
+# Data Processing
+pandas
+numpy
+
+# Machine Learning
+scikit-learn
+imbalanced-learn
+xgboost
+
+# Data Visualization
+matplotlib
+seaborn
+plotly
+
+# Gemini AI
+google-genai
+
+# Maps and Routing
+requests
+geopy
+folium
+streamlit-folium
+
+# Utilities
+python-dotenv
+joblib
